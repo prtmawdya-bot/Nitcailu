@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>NITCAILU</title>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700&family=Cormorant+Garamond:ital,wght@1,300&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+html,body{width:100%;height:100%;overflow:hidden;background:#000008;touch-action:none;user-select:none;-webkit-user-select:none;}
+canvas{position:fixed;top:0;left:0;}
+#ui{position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:5;}
+.corner{position:absolute;width:20px;height:20px;border-color:rgba(0,200,255,0.2);border-style:solid;}
+.tl{top:10px;left:10px;border-width:1px 0 0 1px;}
+.tr{top:10px;right:10px;border-width:1px 1px 0 0;}
+.bl{bottom:10px;left:10px;border-width:0 0 1px 1px;}
+.br{bottom:10px;right:10px;border-width:0 1px 1px 0;}
+#hint{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);font-family:'Cormorant Garamond',serif;font-style:italic;font-size:8px;letter-spacing:.35em;color:rgba(0,180,255,0.25);animation:blink 3.5s ease-in-out infinite;white-space:nowrap;}
+@keyframes blink{0%,100%{opacity:.2}50%{opacity:.6}}
+#plabel{position:absolute;bottom:52px;left:50%;transform:translateX(-50%);font-family:'Cinzel Decorative',serif;font-size:10px;letter-spacing:.25em;color:rgba(255,220,100,0);transition:color .3s;pointer-events:none;white-space:nowrap;text-shadow:0 0 8px rgba(255,200,50,.8);}
+#spd{position:absolute;bottom:38px;right:14px;display:flex;flex-direction:column;gap:5px;pointer-events:all;}
+.sb{width:32px;height:32px;border:1px solid rgba(0,200,255,0.28);background:rgba(0,8,24,0.75);color:rgba(0,220,255,0.8);font-size:13px;border-radius:4px;cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <div class="corner tl"></div><div class="corner tr"></div>
+  <div class="corner bl"></div><div class="corner br"></div>
+  <div id="plabel"></div>
+  <div id="hint">drag · pinch · tap planet</div>
+  <div id="spd">
+    <button class="sb" id="bf">⏩</button>
+    <button class="sb" id="bs">⏸</button>
+  </div>
+</div>
+<script>
+// ============================================================
+//  SETUP — pure Canvas 2D, works on Android 9+
+// ============================================================
+const cvs = document.getElementById('c');
+const ctx = cvs.getContext('2d');
+let W, H, CX, CY;
+function resize(){
+  W = cvs.width  = window.innerWidth;
+  H = cvs.height = window.innerHeight;
+  CX = W/2; CY = H/2;
+  BASE = Math.min(W, H) / 420; // responsive scale
+}
+let BASE = 1;
+resize();
+window.addEventListener('resize', resize);
+
+// ============================================================
+//  NITCAILU  — pixel-font letter maps (7×5 grid each letter)
+// ============================================================
+const FONT = {
+  N:[[1,0,0,0,1],[1,1,0,0,1],[1,0,1,0,1],[1,0,0,1,1],[1,0,0,0,1]],
+  I:[[1,1,1,1,1],[0,0,1,0,0],[0,0,1,0,0],[0,0,1,0,0],[1,1,1,1,1]],
+  T:[[1,1,1,1,1],[0,0,1,0,0],[0,0,1,0,0],[0,0,1,0,0],[0,0,1,0,0]],
+  C:[[0,1,1,1,1],[1,0,0,0,0],[1,0,0,0,0],[1,0,0,0,0],[0,1,1,1,1]],
+  A:[[0,0,1,0,0],[0,1,0,1,0],[1,1,1,1,1],[1,0,0,0,1],[1,0,0,0,1]],
+  L:[[1,0,0,0,0],[1,0,0,0,0],[1,0,0,0,0],[1,0,0,0,0],[1,1,1,1,1]],
+  U:[[1,0,0,0,1],[1,0,0,0,1],[1,0,0,0,1],[1,0,0,0,1],[0,1,1,1,0]],
+};
+const WORD = ['N','I','T','C','A','I','L','U'];
+
+// Generate star positions from letters
+function makeNameStars(){
+  const stars = [];
+  const gridGap = 10; // px between dots in grid unit (will be scaled)
+  const totalCols = WORD.length * 6 - 1; // 5 wide + 1 gap per letter
+  for(let li = 0; li < WORD.length; li++){
+    const letter = FONT[WORD[li]];
+    for(let row = 0; row < 5; row++){
+      for(let col = 0; col < 5; col++){
+        if(letter[row][col]){
+          const gx = li * 6 + col;
+          const gy = row;
+          // will be positioned relative to center at render time
+          stars.push({
+            gx, gy, // grid coords
+            totalCols,
+            phase: Math.random()*Math.PI*2,
+            speed: 0.8 + Math.random()*1.2,
+            baseSize: 1.2 + Math.random()*1.0,
+          });
+        }
+      }
+    }
+  }
+  return stars;
+}
+const NAME_STARS = makeNameStars();
+
+// ============================================================
+//  BACKGROUND STARS
+// ============================================================
+const BG_STARS = [];
+for(let i = 0; i < 180; i++){
+  BG_STARS.push({
+    x: Math.random(),  // 0-1 normalized
+    y: Math.random(),
+    r: 0.3 + Math.random() * 1.1,
+    b: 0.2 + Math.random() * 0.8,
+    tw: Math.random() * Math.PI * 2,
+    speed: 0.5 + Math.random()
+  });
+}
+
+// ============================================================
+//  PLANET DEFINITIONS
+// ============================================================
+const PLANETS = [
+  { name:'Mercury', orbitR:70,  radius:4.5,  spd:1.60, angle:0.8,
+    c1:'#c8beb5', c2:'#6a605a', c3:'#e0d8d0', glow:'rgba(180,160,140,.4)', atmos:false, bands:false },
+  { name:'Venus',   orbitR:105, radius:8.5,  spd:1.18, angle:2.1,
+    c1:'#f0c855', c2:'#b07820', c3:'#fef0a0', glow:'rgba(255,210,80,.5)', atmos:true, atmosC:'rgba(255,220,100,.2)', bands:false },
+  { name:'Earth',   orbitR:148, radius:9.0,  spd:0.85, angle:4.2,
+    c1:'#1a62c8', c2:'#1a9e3c', c3:'#90b8d8', glow:'rgba(60,140,255,.5)', atmos:true, atmosC:'rgba(80,160,255,.2)', bands:false },
+  { name:'Mars',    orbitR:196, radius:6.5,  spd:0.65, angle:1.0,
+    c1:'#c84820', c2:'#8a2210', c3:'#e08060', glow:'rgba(220,80,30,.45)', atmos:false, bands:false },
+  { name:'Jupiter', orbitR:270, radius:20.0, spd:0.28, angle:3.5,
+    c1:'#d4b07a', c2:'#a07040', c3:'#ecdab0', glow:'rgba(200,160,90,.4)', atmos:false, bands:true,
+    ring:{i:23,o:32,col:'rgba(190,150,70,.28)'} },
+  { name:'Saturn',  orbitR:360, radius:17.0, spd:0.18, angle:0.5,
+    c1:'#e0d09a', c2:'#c0a060', c3:'#f5ecc0', glow:'rgba(220,200,100,.4)', atmos:false, bands:true,
+    ring:{i:21,o:50,col:'rgba(210,185,110,.32)'}, ring2:{i:23,o:38,col:'rgba(190,160,80,.18)'} },
+  { name:'Uranus',  orbitR:445, radius:13.0, spd:0.10, angle:5.2,
+    c1:'#70d0e8', c2:'#3090c0', c3:'#b8f2ff', glow:'rgba(80,200,240,.45)', atmos:true, atmosC:'rgba(80,200,240,.22)', bands:false,
+    ring:{i:15,o:22,col:'rgba(80,180,220,.22)'} },
+  { name:'Neptune', orbitR:520, radius:12.0, spd:0.07, angle:2.8,
+    c1:'#1e50e8', c2:'#0e1eaa', c3:'#5070ff', glow:'rgba(50,80,255,.45)', atmos:true, atmosC:'rgba(60,100,255,.22)', bands:false },
+];
+
+// ============================================================
+//  CAMERA
+// ============================================================
+let camAngleX = 0.42;
+let camAngleY = 0.0;
+let camZoom   = 1.0;
+let timeScale = 1.0;
+let elapsed   = 0;
+
+function project(wx, wy, wz){
+  const cy = Math.cos(camAngleY), sy = Math.sin(camAngleY);
+  let rx =  cy*wx + sy*wz;
+  let ry =  wy;
+  let rz = -sy*wx + cy*wz;
+  const cx = Math.cos(camAngleX), sx = Math.sin(camAngleX);
+  let fx = rx;
+  let fy = cx*ry - sx*rz;
+  let fz = sx*ry + cx*rz;
+  const fov = 520 * camZoom * BASE;
+  const zd  = fz + 680;
+  if(zd < 1) return null;
+  const sc = fov / zd;
+  return { sx: CX + fx*sc, sy: CY + fy*sc, sc, depth: fz };
+}
+
+// ============================================================
+//  DRAW HELPERS
+// ============================================================
+function drawBgStars(t){
+  ctx.save();
+  BG_STARS.forEach(s => {
+    const x = s.x * W, y = s.y * H;
+    const tw = 0.65 + Math.sin(t * s.speed + s.tw) * 0.35;
+    ctx.globalAlpha = s.b * tw;
+    ctx.fillStyle = '#c0e0ff';
+    ctx.beginPath();
+    ctx.arc(x, y, s.r, 0, Math.PI*2);
+    ctx.fill();
+  });
+  ctx.restore();
+}
+
+function drawNameStars(t){
+  // Position the NITCAILU grid centered in upper portion of screen
+  const gridGap = Math.min(W, H) * 0.038; // responsive gap
+  const totalW  = (NAME_STARS.reduce((m,s)=>Math.max(m,s.gx),0) + 1) * gridGap;
+  const startX  = CX - totalW / 2 + gridGap * 0.5;
+  const startY  = H * 0.095;
+
+  ctx.save();
+  NAME_STARS.forEach(s => {
+    const x = startX + s.gx * gridGap;
+    const y = startY + s.gy * gridGap;
+    const twinkle = 0.55 + Math.sin(t * s.speed + s.phase) * 0.45;
+    const pulse   = Math.sin(t * s.speed * 0.7 + s.phase) * 0.5 + 0.5;
+    const r = (s.baseSize + pulse * 1.0) * BASE;
+
+    // Glow
+    const grd = ctx.createRadialGradient(x, y, 0, x, y, r * 4.5);
+    grd.addColorStop(0,   `rgba(0,230,255,${(0.28*twinkle).toFixed(3)})`);
+    grd.addColorStop(0.4, `rgba(0,180,255,${(0.12*twinkle).toFixed(3)})`);
+    grd.addColorStop(1,   'rgba(0,0,0,0)');
+    ctx.fillStyle = grd;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 4.5, 0, Math.PI*2);
+    ctx.fill();
+
+    // Core star
+    ctx.globalAlpha = 0.7 + twinkle * 0.3;
+    ctx.fillStyle = `rgba(${Math.floor(180+pulse*75)},${Math.floor(230+pulse*25)},255,1)`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI*2);
+    ctx.fill();
+
+    // Cross sparkle
+    if(twinkle > 0.85){
+      ctx.globalAlpha = (twinkle-0.85)/0.15 * 0.6;
+      ctx.strokeStyle = '#a0e8ff';
+      ctx.lineWidth = 0.5;
+      const len = r * 3.5;
+      ctx.beginPath();
+      ctx.moveTo(x-len, y); ctx.lineTo(x+len, y);
+      ctx.moveTo(x, y-len); ctx.lineTo(x, y+len);
+      ctx.stroke();
+    }
+  });
+  ctx.restore();
+}
+
+function drawOrbitLine(orbitR){
+  ctx.save();
+  ctx.strokeStyle = 'rgba(0,150,255,0.10)';
+  ctx.lineWidth = 0.8;
+  ctx.setLineDash([3,7]);
+  ctx.beginPath();
+  let first = true;
+  for(let i = 0; i <= 120; i++){
+    const a  = (i/120)*Math.PI*2;
+    const wx = Math.cos(a)*orbitR;
+    const wz = Math.sin(a)*orbitR;
+    const p  = project(wx, 0, wz);
+    if(!p) continue;
+    if(first){ ctx.moveTo(p.sx, p.sy); first=false; }
+    else       ctx.lineTo(p.sx, p.sy);
+  }
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawRingEllipse(proj, inner, outer, col, tilt){
+  ctx.save();
+  ctx.translate(proj.sx, proj.sy);
+  const tiltFactor = Math.abs(Math.cos(camAngleX)) * 0.55 + 0.05;
+  for(let rr = outer; rr >= inner; rr -= 0.9){
+    const rx = rr * proj.sc;
+    const ry = rx * tiltFactor;
+    const frac = (rr - inner) / (outer - inner);
+    const a = 0.03 + frac * 0.22;
+    ctx.globalAlpha = a;
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI*2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPlanet(wx, wy, wz, p){
+  const proj = project(wx, wy, wz);
+  if(!proj) return null;
+  const r = Math.max(2.5, p.radius * proj.sc * BASE * 0.88);
+
+  ctx.save();
+  const sx = proj.sx, sy = proj.sy;
+
+  // Atmosphere
+  if(p.atmos){
+    const ag = ctx.createRadialGradient(sx, sy, r*0.5, sx, sy, r*2.5);
+    ag.addColorStop(0, p.atmosC);
+    ag.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = ag;
+    ctx.beginPath(); ctx.arc(sx, sy, r*2.5, 0, Math.PI*2); ctx.fill();
+  }
+
+  // Outer glow
+  const og = ctx.createRadialGradient(sx, sy, r*0.4, sx, sy, r*2.0);
+  og.addColorStop(0, p.glow);
+  og.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = og;
+  ctx.beginPath(); ctx.arc(sx, sy, r*2.0, 0, Math.PI*2); ctx.fill();
+
+  // 3D sphere body
+  const lx = sx - r*0.38, ly = sy - r*0.38;
+  const sg = ctx.createRadialGradient(lx, ly, 0, sx, sy, r);
+  sg.addColorStop(0,    p.c3);
+  sg.addColorStop(0.28, p.c1);
+  sg.addColorStop(0.72, p.c2);
+  sg.addColorStop(1,    '#000306');
+  ctx.fillStyle = sg;
+  ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI*2); ctx.fill();
+
+  // Bands (gas giants)
+  if(p.bands){
+    ctx.save();
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI*2); ctx.clip();
+    for(let b = 0; b < 7; b++){
+      const by = sy - r + (b/7)*r*2;
+      ctx.fillStyle = b%2===0 ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.07)';
+      ctx.fillRect(sx-r, by, r*2, r*0.28);
+    }
+    ctx.restore();
+  }
+
+  // Specular highlight
+  const shg = ctx.createRadialGradient(sx-r*0.32, sy-r*0.32, 0, sx-r*0.32, sy-r*0.32, r*0.55);
+  shg.addColorStop(0, 'rgba(255,255,255,0.6)');
+  shg.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = shg;
+  ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI*2); ctx.fill();
+
+  ctx.restore();
+  return { sx, sy, r, depth: proj.depth };
+}
+
+function drawSun(t){
+  const proj = project(0, 0, 0);
+  if(!proj) return;
+  const r = Math.max(14, 16 * proj.sc * BASE * 0.9);
+  const sx = proj.sx, sy = proj.sy;
+  ctx.save();
+
+  // Corona
+  for(let i = 0; i < 10; i++){
+    const a  = (i/10)*Math.PI*2 + t*0.04;
+    const rl = r*(1.7 + Math.sin(t*1.1+i)*0.3);
+    ctx.save();
+    ctx.globalAlpha = 0.06 + Math.sin(t*0.8+i)*0.025;
+    ctx.fillStyle = '#ff9900';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.arc(sx, sy, rl, a-0.08, a+0.08);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  // Outer glow
+  const og = ctx.createRadialGradient(sx,sy,r*0.6,sx,sy,r*4);
+  og.addColorStop(0,  'rgba(255,150,20,0.55)');
+  og.addColorStop(0.4,'rgba(255,80,10,0.18)');
+  og.addColorStop(1,  'rgba(255,40,0,0)');
+  ctx.fillStyle=og; ctx.beginPath(); ctx.arc(sx,sy,r*4,0,Math.PI*2); ctx.fill();
+
+  // Body
+  const sg = ctx.createRadialGradient(sx-r*0.3,sy-r*0.3,0,sx,sy,r);
+  sg.addColorStop(0,   '#fffde0');
+  sg.addColorStop(0.18,'#ffe060');
+  sg.addColorStop(0.55,'#ff8818');
+  sg.addColorStop(1,   '#cc3800');
+  ctx.fillStyle=sg; ctx.beginPath(); ctx.arc(sx,sy,r,0,Math.PI*2); ctx.fill();
+
+  // Pulse flicker
+  ctx.globalAlpha = (Math.sin(t*2.8)*0.04+0.05);
+  ctx.fillStyle='#ffffc0';
+  ctx.beginPath(); ctx.arc(sx,sy,r,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+// ============================================================
+//  CONTROLS
+// ============================================================
+let drag=false, lastX=0, lastY=0, pinchD0=1;
+
+cvs.addEventListener('mousedown', e=>{ drag=true; lastX=e.clientX; lastY=e.clientY; });
+window.addEventListener('mouseup', ()=>drag=false);
+window.addEventListener('mousemove', e=>{
+  if(!drag) return;
+  camAngleY += (e.clientX-lastX)*0.006;
+  camAngleX  = Math.max(0.05,Math.min(1.4,camAngleX+(e.clientY-lastY)*0.006));
+  lastX=e.clientX; lastY=e.clientY;
+});
+window.addEventListener('wheel', e=>{
+  camZoom=Math.max(0.28,Math.min(3.0,camZoom-e.deltaY*0.001));
+});
+cvs.addEventListener('touchstart', e=>{
+  if(e.touches.length===1){ drag=true; lastX=e.touches[0].clientX; lastY=e.touches[0].clientY; }
+  if(e.touches.length===2){
+    drag=false;
+    const dx=e.touches[0].clientX-e.touches[1].clientX, dy=e.touches[0].clientY-e.touches[1].clientY;
+    pinchD0=Math.sqrt(dx*dx+dy*dy)||1;
+  }
+},{passive:true});
+cvs.addEventListener('touchmove', e=>{
+  e.preventDefault();
+  if(e.touches.length===1&&drag){
+    camAngleY+=(e.touches[0].clientX-lastX)*0.007;
+    camAngleX=Math.max(0.05,Math.min(1.4,camAngleX+(e.touches[0].clientY-lastY)*0.007));
+    lastX=e.touches[0].clientX; lastY=e.touches[0].clientY;
+  }
+  if(e.touches.length===2){
+    const dx=e.touches[0].clientX-e.touches[1].clientX, dy=e.touches[0].clientY-e.touches[1].clientY;
+    const d=Math.sqrt(dx*dx+dy*dy)||1;
+    camZoom=Math.max(0.28,Math.min(3.0,camZoom*(d/pinchD0)));
+    pinchD0=d;
+  }
+},{passive:false});
+cvs.addEventListener('touchend',()=>drag=false);
+
+document.getElementById('bf').onclick=()=>timeScale=Math.min(8,timeScale*2);
+document.getElementById('bs').onclick=()=>timeScale=Math.max(0.1,timeScale*0.5);
+
+// Tap to name planet
+const plabel = document.getElementById('plabel');
+let ltimer;
+function showLabel(name){
+  clearTimeout(ltimer);
+  plabel.textContent=name;
+  plabel.style.color='rgba(255,220,100,0.9)';
+  ltimer=setTimeout(()=>plabel.style.color='rgba(255,220,100,0)',2000);
+}
+cvs.addEventListener('click', e=>{
+  PLANETS.forEach(p=>{
+    if(!p._proj) return;
+    const dx=p._proj.sx-e.clientX, dy=p._proj.sy-e.clientY;
+    if(dx*dx+dy*dy < (p._proj.r+12)*(p._proj.r+12)) showLabel(p.name);
+  });
+});
+
+// ============================================================
+//  MAIN LOOP
+// ============================================================
+const SPD_SCALE = 0.00025; // base orbital speed multiplier
+let last = 0;
+
+function render(ts){
+  const dt = Math.min((ts-last)/1000, 0.05);
+  last = ts;
+  elapsed += dt * timeScale;
+
+  ctx.clearRect(0,0,W,H);
+
+  // Dark background
+  const bg=ctx.createRadialGradient(CX,CY*0.6,0,CX,CY,Math.max(W,H));
+  bg.addColorStop(0,'#00040e');
+  bg.addColorStop(1,'#000008');
+  ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+
+  // Background stars
+  drawBgStars(elapsed);
+
+  // NITCAILU name stars (fixed overlay, not in 3D space)
+  drawNameStars(elapsed);
+
+  // Orbit lines
+  PLANETS.forEach(p => drawOrbitLine(p.orbitR));
+
+  // Advance planet angles
+  PLANETS.forEach(p => {
+    p.angle += p.spd * SPD_SCALE * dt * timeScale * 60;
+  });
+
+  // Compute world positions & sort back→front
+  const list = PLANETS.map(p => {
+    const wx = Math.cos(p.angle) * p.orbitR;
+    const wz = Math.sin(p.angle) * p.orbitR;
+    const prj = project(wx, 0, wz);
+    return { p, wx, wz, depth: prj ? prj.depth : 9999 };
+  });
+  list.sort((a,b)=>b.depth-a.depth);
+
+  // Sun
+  drawSun(elapsed);
+
+  // Planets (back to front)
+  list.forEach(({p, wx, wz}) => {
+    // Rings behind
+    if(p.ring){
+      const prj=project(wx,0,wz);
+      if(prj){
+        drawRingEllipse(prj,p.ring.i,p.ring.o,p.ring.col,0.28);
+        if(p.ring2) drawRingEllipse(prj,p.ring2.i,p.ring2.o,p.ring2.col,0.28);
+      }
+    }
+    const result = drawPlanet(wx, 0, wz, p);
+    if(result) p._proj = result;
+  });
+
+  requestAnimationFrame(render);
+}
+
+requestAnimationFrame(ts=>{ last=ts; requestAnimationFrame(render); });
+</script>
+</body>
+</html>
